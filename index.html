@@ -73,7 +73,7 @@
             font-weight: 600;
         }
 
-        input[type="text"], input[type="file"], textarea {
+        input[type="text"], input[type="file"], input[type="number"], textarea {
             width: 100%;
             padding: 12px;
             border: 2px solid #ddd;
@@ -82,7 +82,7 @@
             transition: border 0.3s;
         }
 
-        input[type="text"]:focus, textarea:focus {
+        input[type="text"]:focus, textarea:focus, input[type="number"]:focus {
             outline: none;
             border-color: #25D366;
         }
@@ -115,6 +115,12 @@
 
         button:active {
             transform: translateY(0);
+        }
+
+        button:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+            transform: none;
         }
 
         button.secondary {
@@ -156,6 +162,16 @@
             background: #e9ecef;
         }
 
+        .contact-item.sending {
+            background: #fff3cd;
+            border-left: 3px solid #ffc107;
+        }
+
+        .contact-item.sent {
+            background: #d4edda;
+            border-left: 3px solid #28a745;
+        }
+
         .contact-item input[type="checkbox"] {
             margin-right: 12px;
             width: 18px;
@@ -166,6 +182,29 @@
         .contact-item span {
             flex: 1;
             color: #333;
+        }
+
+        .contact-item .status {
+            margin-left: 10px;
+            font-size: 12px;
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-weight: 600;
+        }
+
+        .status.pending {
+            background: #e9ecef;
+            color: #666;
+        }
+
+        .status.sending {
+            background: #ffc107;
+            color: #000;
+        }
+
+        .status.sent {
+            background: #28a745;
+            color: white;
         }
 
         .contact-item button {
@@ -184,13 +223,39 @@
             font-size: 14px;
         }
 
-        .success-box {
-            background: #d4edda;
-            border-left: 4px solid #28a745;
+        .progress-box {
+            background: #fff3cd;
+            border-left: 4px solid #ffc107;
             padding: 15px;
             border-radius: 6px;
             margin-top: 15px;
-            color: #155724;
+            color: #856404;
+            display: none;
+        }
+
+        .progress-box.active {
+            display: block;
+        }
+
+        .progress-bar {
+            width: 100%;
+            height: 25px;
+            background: #e9ecef;
+            border-radius: 12px;
+            overflow: hidden;
+            margin-top: 10px;
+        }
+
+        .progress-fill {
+            height: 100%;
+            background: linear-gradient(90deg, #25D366, #128C7E);
+            transition: width 0.3s;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            font-weight: 600;
+            font-size: 12px;
         }
 
         .stats {
@@ -245,7 +310,7 @@
     <div class="container">
         <div class="header">
             <h1>📱 WhatsApp Bulk Sender</h1>
-            <p>Send messages to multiple contacts and create groups easily</p>
+            <p>Send messages to multiple contacts using a single window</p>
         </div>
 
         <div class="content">
@@ -299,11 +364,31 @@
                     <textarea id="messageText" placeholder="Type your message here..."></textarea>
                 </div>
 
-                <button onclick="sendMessages()">🚀 Send to Selected Contacts</button>
+                <div class="input-group">
+                    <label>Delay Between Messages (seconds):</label>
+                    <input type="number" id="delayInput" value="8" min="5" max="30">
+                </div>
+
+                <button id="sendBtn" onclick="sendMessages()">🚀 Start Sending to Selected Contacts</button>
+                <button id="stopBtn" class="danger" onclick="stopSending()" style="display:none;">⏹️ Stop Sending</button>
+
+                <div class="progress-box" id="progressBox">
+                    <strong>📤 Sending Messages...</strong>
+                    <div id="progressText" style="margin-top: 10px;">Preparing to send...</div>
+                    <div class="progress-bar">
+                        <div class="progress-fill" id="progressFill" style="width: 0%;">0%</div>
+                    </div>
+                </div>
 
                 <div class="info-box">
-                    <strong>ℹ️ How it works:</strong> Each contact will be opened in WhatsApp Web individually. 
-                    Make sure WhatsApp Web is logged in. There will be a 3-second delay between messages.
+                    <strong>ℹ️ How it works:</strong> 
+                    <ul style="margin-left: 20px; margin-top: 10px;">
+                        <li>Opens ONE WhatsApp Web window</li>
+                        <li>Automatically navigates to each contact</li>
+                        <li>You need to click "Send" for each message manually</li>
+                        <li>Waits for your specified delay before moving to next contact</li>
+                        <li>Keep the WhatsApp Web window open and visible</li>
+                    </ul>
                 </div>
             </div>
 
@@ -328,6 +413,9 @@
 
     <script>
         let contacts = [];
+        let isSending = false;
+        let currentIndex = 0;
+        let whatsappWindow = null;
 
         // Handle file import
         document.getElementById('fileInput').addEventListener('change', function(e) {
@@ -376,7 +464,7 @@
             numbers.forEach(num => {
                 const cleanNum = num.replace(/[^\d+]/g, '');
                 if (!contacts.find(c => c.number === cleanNum)) {
-                    contacts.push({ number: cleanNum, selected: true });
+                    contacts.push({ number: cleanNum, selected: true, status: 'pending' });
                 }
             });
 
@@ -394,7 +482,7 @@
                 if (number && /\+?\d{10,15}/.test(number)) {
                     const cleanNum = number.replace(/[^\d+]/g, '');
                     if (!contacts.find(c => c.number === cleanNum)) {
-                        contacts.push({ number: cleanNum, selected: true });
+                        contacts.push({ number: cleanNum, selected: true, status: 'pending' });
                         added++;
                     }
                 }
@@ -422,11 +510,22 @@
             contacts.forEach((contact, index) => {
                 const div = document.createElement('div');
                 div.className = 'contact-item';
+                if (contact.status === 'sending') div.classList.add('sending');
+                if (contact.status === 'sent') div.classList.add('sent');
+                
+                let statusHtml = '';
+                if (contact.status === 'sending') {
+                    statusHtml = '<span class="status sending">Sending...</span>';
+                } else if (contact.status === 'sent') {
+                    statusHtml = '<span class="status sent">✓ Sent</span>';
+                }
+                
                 div.innerHTML = `
                     <input type="checkbox" ${contact.selected ? 'checked' : ''} 
-                           onchange="toggleContact(${index})">
+                           onchange="toggleContact(${index})" ${isSending ? 'disabled' : ''}>
                     <span>${contact.number}</span>
-                    <button class="danger" onclick="removeContact(${index})">Remove</button>
+                    ${statusHtml}
+                    <button class="danger" onclick="removeContact(${index})" ${isSending ? 'disabled' : ''}>Remove</button>
                 `;
                 listDiv.appendChild(div);
             });
@@ -467,9 +566,10 @@
                 contacts.filter(c => c.selected).length;
         }
 
-        function sendMessages() {
+        async function sendMessages() {
             const message = document.getElementById('messageText').value.trim();
             const selectedContacts = contacts.filter(c => c.selected);
+            const delay = parseInt(document.getElementById('delayInput').value) * 1000;
 
             if (!message) {
                 alert('Please enter a message!');
@@ -481,24 +581,88 @@
                 return;
             }
 
-            if (!confirm(`Send message to ${selectedContacts.length} contacts?`)) {
+            if (delay < 5000) {
+                alert('Delay must be at least 5 seconds to avoid being blocked by WhatsApp!');
                 return;
             }
 
-            // Encode message for URL
-            const encodedMessage = encodeURIComponent(message);
-            let delay = 0;
+            if (!confirm(`Send message to ${selectedContacts.length} contacts?\n\nKeep the WhatsApp Web window open and visible during the process.`)) {
+                return;
+            }
 
-            selectedContacts.forEach((contact, index) => {
-                setTimeout(() => {
-                    const number = contact.number.replace(/[^\d]/g, '');
-                    const url = `https://wa.me/${number}?text=${encodedMessage}`;
-                    window.open(url, '_blank');
-                }, delay);
-                delay += 3000; // 3 second delay between each message
-            });
+            // Reset status
+            contacts.forEach(c => { if (c.selected) c.status = 'pending'; });
+            
+            isSending = true;
+            currentIndex = 0;
+            
+            document.getElementById('sendBtn').style.display = 'none';
+            document.getElementById('stopBtn').style.display = 'inline-block';
+            document.getElementById('progressBox').classList.add('active');
+            
+            // Open WhatsApp Web window
+            whatsappWindow = window.open('https://web.whatsapp.com/', 'whatsapp');
+            
+            // Wait for WhatsApp to load
+            await sleep(5000);
+            
+            // Send to each contact
+            for (let i = 0; i < selectedContacts.length && isSending; i++) {
+                currentIndex = i;
+                const contact = selectedContacts[i];
+                
+                // Update UI
+                const contactIndex = contacts.findIndex(c => c.number === contact.number);
+                contacts[contactIndex].status = 'sending';
+                updateContactList();
+                updateProgress(i, selectedContacts.length, contact.number);
+                
+                // Navigate to contact
+                const encodedMessage = encodeURIComponent(message);
+                const number = contact.number.replace(/[^\d]/g, '');
+                const url = `https://web.whatsapp.com/send?phone=${number}&text=${encodedMessage}`;
+                
+                if (whatsappWindow && !whatsappWindow.closed) {
+                    whatsappWindow.location.href = url;
+                } else {
+                    alert('WhatsApp window was closed. Stopping...');
+                    stopSending();
+                    break;
+                }
+                
+                // Wait for message to load and user to send
+                await sleep(delay);
+                
+                // Mark as sent
+                contacts[contactIndex].status = 'sent';
+                updateContactList();
+            }
+            
+            if (isSending) {
+                updateProgress(selectedContacts.length, selectedContacts.length, 'Complete!');
+                alert('All messages have been processed! ✅');
+                stopSending();
+            }
+        }
 
-            alert(`Opening ${selectedContacts.length} WhatsApp chats. Please wait for all windows to open.`);
+        function stopSending() {
+            isSending = false;
+            document.getElementById('sendBtn').style.display = 'inline-block';
+            document.getElementById('stopBtn').style.display = 'none';
+            document.getElementById('progressBox').classList.remove('active');
+            updateContactList();
+        }
+
+        function updateProgress(current, total, contactNumber) {
+            const percent = Math.round((current / total) * 100);
+            document.getElementById('progressFill').style.width = percent + '%';
+            document.getElementById('progressFill').textContent = percent + '%';
+            document.getElementById('progressText').textContent = 
+                `Sending to: ${contactNumber} (${current + 1} of ${total})`;
+        }
+
+        function sleep(ms) {
+            return new Promise(resolve => setTimeout(resolve, ms));
         }
 
         function createGroup() {
@@ -515,10 +679,6 @@
                 return;
             }
 
-            // Create phone numbers string
-            const numbers = selectedContacts.map(c => c.number.replace(/[^\d]/g, '')).join(',');
-            
-            // Open WhatsApp Web
             alert(`Creating group "${groupName}" with ${selectedContacts.length} members.\n\nNote: You'll need to manually complete the group creation in WhatsApp Web.`);
             
             window.open('https://web.whatsapp.com/', '_blank');
